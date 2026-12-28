@@ -1,0 +1,71 @@
+// Rajasthan Air & Heat Watch: DAX measures
+// In Power BI: select fact_daily > New measure, then paste ONE measure at a time.
+// Put all of them in a display folder or in an empty table named _Measures.
+
+Avg India AQI = ROUND ( AVERAGE ( fact_daily[india_aqi] ), 0 )
+
+Peak India AQI = MAX ( fact_daily[india_aqi] )
+
+District Days = COUNTROWS ( fact_daily )
+
+Poor Air Days = SUM ( fact_daily[poor_air_day] )
+
+Poor Air % = DIVIDE ( [Poor Air Days], [District Days] )
+
+Heatwave Days = SUM ( fact_daily[heatwave_day] )
+
+Hottest Temp (C) = MAX ( fact_daily[temp_max_c] )
+
+Avg Max Temp (C) = AVERAGE ( fact_daily[temp_max_c] )
+
+Avg PM2.5 = AVERAGE ( fact_daily[pm25_24h] )
+
+// How many times above the WHO 24-hour PM2.5 guideline (15 ug/m3)
+PM2.5 x WHO Limit = DIVIDE ( [Avg PM2.5], 15 )
+
+Unhealthy Hours = SUM ( fact_daily[hours_unhealthy] )
+
+Double Burden Days =
+CALCULATE (
+    [District Days],
+    fact_daily[poor_air_day] = 1,
+    fact_daily[heatwave_day] = 1
+)
+
+// Compare a district with the state average
+State Avg AQI =
+CALCULATE ( [Avg India AQI], REMOVEFILTERS ( dim_district ) )
+
+AQI vs State =
+VAR d = [Avg India AQI] - [State Avg AQI]
+RETURN IF ( NOT ISBLANK ( [Avg India AQI] ), d )
+
+// Rank of district by average AQI (1 = worst air)
+District AQI Rank =
+IF (
+    HASONEVALUE ( dim_district[district] ),
+    RANKX ( ALL ( dim_district[district] ), [Avg India AQI], , DESC, DENSE )
+)
+
+// Latest day in the data, for the "data as of" card
+Data As Of = "Data as of " & FORMAT ( MAX ( fact_daily[day] ), "d mmm yyyy" )
+
+// Colour for conditional formatting (CPCB AQI colours)
+AQI Colour =
+VAR a = [Avg India AQI]
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( a ), BLANK (),
+        a <= 50, "#00B050",
+        a <= 100, "#92D050",
+        a <= 200, "#FFD966",
+        a <= 300, "#F4B183",
+        a <= 400, "#E06666",
+        "#990000"
+    )
+
+// Dynamic title for the drill-through page
+District Title =
+SELECTEDVALUE ( dim_district[district], "All districts" ) & " | "
+    & SELECTEDVALUE ( dim_district[division], "Rajasthan" ) & " division"

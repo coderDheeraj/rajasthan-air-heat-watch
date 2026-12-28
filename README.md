@@ -92,4 +92,4 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Deployed free on Streamlit Community Cloud: https://rajasthan-air-heat-watch-qjbjgbxmoujodmzyu6tsbb.streamlit.app/
+Deployed free on Streamlit Community Cloud:https://rajasthan-air-heat-watch-qjbjgbxmoujodmzyu6tsbb.streamlit.app/

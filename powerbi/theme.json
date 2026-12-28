@@ -1,0 +1,27 @@
+{
+  "name": "Thar Dusk",
+  "dataColors": ["#C8553D", "#2A6F97", "#E9A03B", "#588B8B", "#8C5E58", "#93A8AC", "#3D405B", "#F2CC8F"],
+  "background": "#FFFFFF",
+  "foreground": "#2B2D42",
+  "tableAccent": "#C8553D",
+  "good": "#588B8B",
+  "neutral": "#E9A03B",
+  "bad": "#C8553D",
+  "maximum": "#990000",
+  "center": "#FFD966",
+  "minimum": "#00B050",
+  "textClasses": {
+    "title": {"fontFace": "Segoe UI Semibold", "fontSize": 13, "color": "#2B2D42"},
+    "header": {"fontFace": "Segoe UI Semibold", "fontSize": 11, "color": "#2B2D42"},
+    "label": {"fontFace": "Segoe UI", "fontSize": 10, "color": "#5C5F73"},
+    "callout": {"fontFace": "Segoe UI Light", "fontSize": 28, "color": "#2B2D42"}
+  },
+  "visualStyles": {
+    "*": {"*": {
+      "background": [{"show": true, "color": {"solid": {"color": "#FFFFFF"}}, "transparency": 0}],
+      "border": [{"show": true, "color": {"solid": {"color": "#E6E1DA"}}, "radius": 8}],
+      "dropShadow": [{"show": false}]
+    }},
+    "page": {"*": {"background": [{"color": {"solid": {"color": "#F7F3EE"}}, "transparency": 0}]}}
+  }
+}
