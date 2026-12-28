@@ -82,3 +82,14 @@ medallion architecture · data-quality testing
 The CAMS model occasionally reports PM2.5 above PM10, which is physically impossible (PM10 includes PM2.5).
 Silver caps PM2.5 at PM10 and keeps a `pm25_capped` flag so every fix is auditable; the quality gate then
 enforces PM2.5 <= PM10 strictly. Across the full history this touched **1 of 865,656 rows**.
+
+## Live map (Streamlit)
+
+`app.py` shows today's India AQI / heat level for every district on a map, with a date picker and a 90-day trend per district.
+
+```
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Deployed free on Streamlit Community Cloud: *(add your link here)*
