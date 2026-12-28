@@ -2,46 +2,52 @@ name: Daily Rajasthan Air Heat Pipeline
 
 on:
   schedule:
-    - cron: "30 1 * * *"
-
+    - cron: "30 1 * * *"  # Runs daily at 7 AM IST
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Avoid two runs trying to update the repositories together
+concurrency:
+  group: rajasthan-daily-pipeline
+  cancel-in-progress: false
+
 jobs:
-  pipeline:
+  snapshot:
     runs-on: ubuntu-latest
 
     steps:
-
-      # 1. Checkout first project
-      - name: Checkout Data Pipeline
+      # Get the main data project
+      - name: Checkout data project
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      # 2. Setup Python
+      # Setup Python
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      # 3. Install dependencies
+      # Install required packages
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      # 4. Collect latest data
+      # Collect latest weather and air quality data
       - name: Ingest data
         run: python src/ingest.py
 
-      # 5. Build Gold data
-      - name: Build data warehouse
+      # Build the data warehouse
+      - name: Build data
         run: python src/build.py
 
-      # 6. Validate data
+      # Check data quality
       - name: Quality checks
         run: python src/quality.py
 
-      # 7. Checkout Power BI project
+      # Get the Power BI project
       - name: Checkout Power BI project
         uses: actions/checkout@v4
         with:
@@ -49,8 +55,8 @@ jobs:
           token: ${{ secrets.POWERBI_REPO_TOKEN }}
           path: powerbi-project
 
-      # 8. Copy latest Gold data
-      - name: Transfer Gold data
+      # Copy latest Gold files to Power BI
+      - name: Copy data to Power BI
         run: |
           mkdir -p powerbi-project/data/raw
 
@@ -58,33 +64,39 @@ jobs:
           cp data/gold/gold_alerts.csv powerbi-project/data/raw/
           cp config/districts.csv powerbi-project/data/raw/
 
-      # 9. Build Power BI model
+      # Build the Power BI datasets
       - name: Build Power BI model
-        run: |
-          python powerbi-project/src/build_model.py
+        run: python powerbi-project/src/build_model.py
 
-      # 10. Push updated Power BI datasets
-      - name: Update Power BI repository
+      # Save updated Power BI files to GitHub
+      - name: Push Power BI data
         working-directory: powerbi-project
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          git add data/model/*.csv
+          git add data/model/
 
-          git diff --cached --quiet || git commit -m "data: update Power BI datasets"
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Power BI datasets"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          else
+            echo "No Power BI data changes"
+          fi
 
-          git push origin HEAD:main
-
-      # 11. Save updated pipeline data
-        - name: Commit pipeline data
+      # Save updated data in the first repository
+      - name: Save pipeline data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git add data/bronze data/silver data/gold data/run_log.csv
 
-          git diff --cached --quiet || git commit -m "data: daily snapshot"
-
-          git pull --rebase origin main
-          git push origin main
+          if ! git diff --cached --quiet; then
+            git commit -m "Daily data update"
+            git pull --rebase origin main
+            git push origin main
+          else
+            echo "No pipeline data changes"
+          fi
