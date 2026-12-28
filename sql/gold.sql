@@ -1,78 +1,80 @@
--- Gold 1: daily district summary with India's CPCB National AQI (PM2.5 / PM10, 24-h)
--- and an IMD-style heat level (simplified: absolute max-temperature thresholds).
-CREATE OR REPLACE TABLE gold_daily AS
-WITH d AS (
-    SELECT district, day,
-           count(*)                         AS hours,
-           max(temp_c)                      AS temp_max_c,
-           min(temp_c)                      AS temp_min_c,
-           max(feels_like_c)                AS feels_like_max_c,
-           avg(humidity_pct)                AS humidity_avg_pct,
-           avg(pm2_5)                       AS pm25_24h,
-           avg(pm10)                        AS pm10_24h,
-           max(us_aqi)                      AS us_aqi_max,
-           count(*) FILTER (WHERE us_aqi > 150) AS hours_unhealthy
-    FROM silver_hourly
-    GROUP BY district, day
+-- daily summary per district + india aqi (cpcb) + heat level
+create or replace table gold_daily as
+with d as (
+    select district, day,
+        count(*) as hours,
+        max(temp_c) as temp_max_c,
+        min(temp_c) as temp_min_c,
+        max(feels_like_c) as feels_like_max_c,
+        avg(humidity_pct) as humidity_avg_pct,
+        avg(pm2_5) as pm25_24h,
+        avg(pm10) as pm10_24h,
+        max(us_aqi) as us_aqi_max,
+        count(*) filter (where us_aqi > 150) as hours_unhealthy
+    from silver_hourly
+    group by district, day
 ),
-sub AS (
-    SELECT *,
-        -- CPCB NAQI sub-index: linear interpolation inside each breakpoint band
-        CASE WHEN pm25_24h IS NULL THEN NULL
-             WHEN pm25_24h <= 30  THEN pm25_24h * 50 / 30
-             WHEN pm25_24h <= 60  THEN 50  + (pm25_24h - 30)  * 50  / 30
-             WHEN pm25_24h <= 90  THEN 100 + (pm25_24h - 60)  * 100 / 30
-             WHEN pm25_24h <= 120 THEN 200 + (pm25_24h - 90)  * 100 / 30
-             WHEN pm25_24h <= 250 THEN 300 + (pm25_24h - 120) * 100 / 130
-             ELSE least(500, 400 + (pm25_24h - 250) * 100 / 130) END AS si_pm25,
-        CASE WHEN pm10_24h IS NULL THEN NULL
-             WHEN pm10_24h <= 100 THEN pm10_24h
-             WHEN pm10_24h <= 250 THEN 100 + (pm10_24h - 100) * 100 / 150
-             WHEN pm10_24h <= 350 THEN 200 + (pm10_24h - 250) * 100 / 100
-             WHEN pm10_24h <= 430 THEN 300 + (pm10_24h - 350) * 100 / 80
-             ELSE least(500, 400 + (pm10_24h - 430) * 100 / 80) END AS si_pm10
-    FROM d
+sub as (
+    -- cpcb sub index, breakpoints from cpcb naqi table
+    select *,
+        case when pm25_24h is null then null
+            when pm25_24h <= 30 then pm25_24h * 50 / 30
+            when pm25_24h <= 60 then 50 + (pm25_24h - 30) * 50 / 30
+            when pm25_24h <= 90 then 100 + (pm25_24h - 60) * 100 / 30
+            when pm25_24h <= 120 then 200 + (pm25_24h - 90) * 100 / 30
+            when pm25_24h <= 250 then 300 + (pm25_24h - 120) * 100 / 130
+            else least(500, 400 + (pm25_24h - 250) * 100 / 130) end as si_pm25,
+        case when pm10_24h is null then null
+            when pm10_24h <= 100 then pm10_24h
+            when pm10_24h <= 250 then 100 + (pm10_24h - 100) * 100 / 150
+            when pm10_24h <= 350 then 200 + (pm10_24h - 250) * 100 / 100
+            when pm10_24h <= 430 then 300 + (pm10_24h - 350) * 100 / 80
+            else least(500, 400 + (pm10_24h - 430) * 100 / 80) end as si_pm10
+    from d
+),
+a as (
+    select *, greatest(coalesce(si_pm25, 0), coalesce(si_pm10, 0)) as aqi from sub
 )
-SELECT district, day, hours,
-       round(temp_max_c, 1)        AS temp_max_c,
-       round(temp_min_c, 1)        AS temp_min_c,
-       round(feels_like_max_c, 1)  AS feels_like_max_c,
-       round(humidity_avg_pct, 0)  AS humidity_avg_pct,
-       round(pm25_24h, 1)          AS pm25_24h,
-       round(pm10_24h, 1)          AS pm10_24h,
-       us_aqi_max, hours_unhealthy,
-       round(greatest(coalesce(si_pm25, 0), coalesce(si_pm10, 0)), 0) AS india_aqi,
-       CASE WHEN greatest(coalesce(si_pm25,0), coalesce(si_pm10,0)) <= 50  THEN 'Good'
-            WHEN greatest(coalesce(si_pm25,0), coalesce(si_pm10,0)) <= 100 THEN 'Satisfactory'
-            WHEN greatest(coalesce(si_pm25,0), coalesce(si_pm10,0)) <= 200 THEN 'Moderate'
-            WHEN greatest(coalesce(si_pm25,0), coalesce(si_pm10,0)) <= 300 THEN 'Poor'
-            WHEN greatest(coalesce(si_pm25,0), coalesce(si_pm10,0)) <= 400 THEN 'Very Poor'
-            ELSE 'Severe' END AS aqi_category,
-       CASE WHEN temp_max_c >= 47 THEN 'Severe heatwave'
-            WHEN temp_max_c >= 45 THEN 'Heatwave'
-            WHEN temp_max_c >= 40 THEN 'Hot'
-            WHEN temp_min_c <= 4  THEN 'Cold'
-            ELSE 'Normal' END AS heat_level
-FROM sub
-WHERE hours >= 20;   -- only complete days
+select district, day, hours,
+    round(temp_max_c, 1) as temp_max_c,
+    round(temp_min_c, 1) as temp_min_c,
+    round(feels_like_max_c, 1) as feels_like_max_c,
+    round(humidity_avg_pct, 0) as humidity_avg_pct,
+    round(pm25_24h, 1) as pm25_24h,
+    round(pm10_24h, 1) as pm10_24h,
+    us_aqi_max, hours_unhealthy,
+    round(aqi, 0) as india_aqi,
+    case when aqi <= 50 then 'Good'
+        when aqi <= 100 then 'Satisfactory'
+        when aqi <= 200 then 'Moderate'
+        when aqi <= 300 then 'Poor'
+        when aqi <= 400 then 'Very Poor'
+        else 'Severe' end as aqi_category,
+    -- simple temp based levels (not exact imd rules)
+    case when temp_max_c >= 47 then 'Severe heatwave'
+        when temp_max_c >= 45 then 'Heatwave'
+        when temp_max_c >= 40 then 'Hot'
+        when temp_min_c <= 4 then 'Cold'
+        else 'Normal' end as heat_level
+from a
+where hours >= 20; -- skip incomplete days
 
--- Gold 2: alerts (one row per district-day that needs attention)
-CREATE OR REPLACE TABLE gold_alerts AS
-SELECT day, district, india_aqi, aqi_category, temp_max_c, heat_level,
-       CASE WHEN aqi_category IN ('Poor','Very Poor','Severe') AND heat_level IN ('Heatwave','Severe heatwave')
-                THEN 'Air + Heat'
-            WHEN aqi_category IN ('Poor','Very Poor','Severe') THEN 'Air'
-            ELSE 'Heat' END AS alert_type
-FROM gold_daily
-WHERE aqi_category IN ('Poor','Very Poor','Severe')
-   OR heat_level IN ('Heatwave','Severe heatwave');
+-- alerts table
+create or replace table gold_alerts as
+select day, district, india_aqi, aqi_category, temp_max_c, heat_level,
+    case when aqi_category in ('Poor', 'Very Poor', 'Severe') and heat_level in ('Heatwave', 'Severe heatwave') then 'Air + Heat'
+        when aqi_category in ('Poor', 'Very Poor', 'Severe') then 'Air'
+        else 'Heat' end as alert_type
+from gold_daily
+where aqi_category in ('Poor', 'Very Poor', 'Severe')
+    or heat_level in ('Heatwave', 'Severe heatwave');
 
--- Gold 3: monthly district trend for dashboards
-CREATE OR REPLACE TABLE gold_monthly AS
-SELECT district, date_trunc('month', day) AS month,
-       round(avg(india_aqi), 0)                                          AS avg_india_aqi,
-       count(*) FILTER (WHERE aqi_category IN ('Poor','Very Poor','Severe')) AS poor_air_days,
-       round(max(temp_max_c), 1)                                         AS hottest_c,
-       count(*) FILTER (WHERE heat_level IN ('Heatwave','Severe heatwave')) AS heatwave_days
-FROM gold_daily
-GROUP BY district, month;
+-- monthly per district (used in power bi)
+create or replace table gold_monthly as
+select district, date_trunc('month', day) as month,
+    round(avg(india_aqi), 0) as avg_india_aqi,
+    count(*) filter (where aqi_category in ('Poor', 'Very Poor', 'Severe')) as poor_air_days,
+    round(max(temp_max_c), 1) as hottest_c,
+    count(*) filter (where heat_level in ('Heatwave', 'Severe heatwave')) as heatwave_days
+from gold_daily
+group by district, month;

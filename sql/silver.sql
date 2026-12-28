@@ -1,36 +1,31 @@
--- Silver: one clean row per district per hour (wide), latest non-null reading wins.
-CREATE OR REPLACE TABLE silver_hourly AS
-WITH raw AS (
-    SELECT district,
-           CAST(ts AS TIMESTAMP)        AS ts,
-           variable,
-           CAST(value AS DOUBLE)        AS value,
-           fetched_at
-    FROM read_json_auto('{bronze}/*.ndjson.gz', format = 'newline_delimited')
-    WHERE value IS NOT NULL
+-- silver: one row per district per hour
+-- if same hour comes in multiple files we keep the latest one
+create or replace table silver_hourly as
+with raw as (
+    select district, cast(ts as timestamp) as ts, variable,
+        cast(value as double) as value, fetched_at
+    from read_json_auto('{bronze}/*.ndjson.gz', format = 'newline_delimited')
+    where value is not null
 ),
-latest AS (
-    SELECT * FROM raw
-    QUALIFY row_number() OVER (PARTITION BY district, ts, variable ORDER BY fetched_at DESC) = 1
+latest as (
+    select * from raw
+    qualify row_number() over (partition by district, ts, variable order by fetched_at desc) = 1
 ),
-wide AS (
-SELECT district,
-       ts,
-       CAST(ts AS DATE)                                              AS day,
-       max(value) FILTER (WHERE variable = 'temperature_2m')         AS temp_c,
-       max(value) FILTER (WHERE variable = 'relative_humidity_2m')   AS humidity_pct,
-       max(value) FILTER (WHERE variable = 'apparent_temperature')   AS feels_like_c,
-       max(value) FILTER (WHERE variable = 'wind_speed_10m')         AS wind_kmh,
-       max(value) FILTER (WHERE variable = 'pm2_5')                  AS pm2_5,
-       max(value) FILTER (WHERE variable = 'pm10')                   AS pm10,
-       max(value) FILTER (WHERE variable = 'us_aqi')                 AS us_aqi,
-       max(value) FILTER (WHERE variable = 'nitrogen_dioxide')       AS no2,
-       max(value) FILTER (WHERE variable = 'ozone')                  AS o3
-FROM latest
-GROUP BY district, ts
+wide as (
+    select district, ts, cast(ts as date) as day,
+        max(value) filter (where variable = 'temperature_2m') as temp_c,
+        max(value) filter (where variable = 'relative_humidity_2m') as humidity_pct,
+        max(value) filter (where variable = 'apparent_temperature') as feels_like_c,
+        max(value) filter (where variable = 'wind_speed_10m') as wind_kmh,
+        max(value) filter (where variable = 'pm2_5') as pm2_5,
+        max(value) filter (where variable = 'pm10') as pm10,
+        max(value) filter (where variable = 'us_aqi') as us_aqi,
+        max(value) filter (where variable = 'nitrogen_dioxide') as no2,
+        max(value) filter (where variable = 'ozone') as o3
+    from latest
+    group by district, ts
 )
--- Model output occasionally has PM2.5 a hair above PM10 (physically impossible:
--- PM10 includes PM2.5). Cap it at PM10 and keep a flag so the fix is auditable.
-SELECT * REPLACE (CASE WHEN pm2_5 > pm10 THEN pm10 ELSE pm2_5 END AS pm2_5),
-       COALESCE(pm2_5 > pm10, FALSE) AS pm25_capped
-FROM wide;
+-- found 1 row where pm2.5 > pm10 which is not possible, so capping it and keeping a flag
+select * replace (case when pm2_5 > pm10 then pm10 else pm2_5 end as pm2_5),
+    coalesce(pm2_5 > pm10, false) as pm25_capped
+from wide;
