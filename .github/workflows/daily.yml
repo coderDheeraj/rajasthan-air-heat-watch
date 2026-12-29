@@ -85,18 +85,27 @@ jobs:
             echo "No Power BI data changes"
           fi
 
-      # Save updated data in the first repository
+     ```yaml
+      # Save updated data in the main repository
       - name: Save pipeline data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+          # Get the latest GitHub version
+          git fetch origin main
+
+          # Keep the generated files but sync the Git index
+          git reset --mixed origin/main
+
+          # Add the latest generated datasets
           git add data/bronze data/silver data/gold data/run_log.csv
 
+          # Commit and push only when data has changed
           if ! git diff --cached --quiet; then
             git commit -m "Daily data update"
-            git pull --rebase origin main
             git push origin main
           else
-            echo "No pipeline data changes"
+            echo "No new data to save"
           fi
+```
