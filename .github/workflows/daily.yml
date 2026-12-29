@@ -1,50 +1,37 @@
-name: Daily Rajasthan Air Heat Pipeline
+name: daily-update
 
 on:
   schedule:
-    - cron: "30 1 * * *"   # 01:30 UTC = 7:00 AM IST
+    - cron: "30 1 * * *"  # 7 am IST
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# Only one run at a time, so two runs never push over each other
 concurrency:
-  group: rajasthan-daily-pipeline
+  group: daily-update
   cancel-in-progress: false
 
 jobs:
-  snapshot:
+  run:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout data project
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python src/ingest.py
+      - run: python src/build.py
+      - run: python src/quality.py
 
-      - name: Ingest data
-        run: python src/ingest.py
-
-      - name: Build data
-        run: python src/build.py
-
-      - name: Quality checks
-        run: python src/quality.py
-
-      # Generated files are never merged. We always sync to the latest remote
-      # commit, then stage our freshly built files on top, so the push is a
-      # fast-forward and can't conflict. Retries 3 times if the remote moves.
-      - name: Save pipeline data
+      # data files can't be merged, so commit on top of latest main instead of rebasing
+      - name: commit data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -53,34 +40,25 @@ jobs:
             git reset --soft origin/main
             git reset -q
             git add data/bronze data/silver data/gold data/run_log.csv
-            if git diff --cached --quiet; then
-              echo "No new data to save"; break
-            fi
-            git commit -m "Daily data update $(date -u +%F)"
-            if git push origin HEAD:main; then break; fi
-            echo "Push rejected, retrying ($i)"; sleep 5
+            git diff --cached --quiet && break
+            git commit -m "data update $(date -u +%F)"
+            git push origin HEAD:main && break
+            sleep 5
           done
 
-      - name: Checkout Power BI project
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: coderDheeraj/rajasthan-air-heat-powerbi
           token: ${{ secrets.POWERBI_REPO_TOKEN }}
-          path: powerbi-project
+          path: powerbi
           fetch-depth: 0
 
-      - name: Copy gold data to Power BI project
+      - name: update power bi data
         run: |
-          mkdir -p powerbi-project/data/raw
-          cp data/gold/gold_daily.csv data/gold/gold_alerts.csv powerbi-project/data/raw/
-          cp config/districts.csv powerbi-project/data/raw/
-
-      - name: Build Power BI model
-        run: python powerbi-project/src/build_model.py
-
-      - name: Push Power BI data
-        working-directory: powerbi-project
-        run: |
+          mkdir -p powerbi/data/raw
+          cp data/gold/gold_daily.csv data/gold/gold_alerts.csv config/districts.csv powerbi/data/raw/
+          python powerbi/src/build_model.py
+          cd powerbi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           for i in 1 2 3; do
@@ -88,10 +66,8 @@ jobs:
             git reset --soft origin/main
             git reset -q
             git add data/model
-            if git diff --cached --quiet; then
-              echo "No Power BI data changes"; break
-            fi
-            git commit -m "Update Power BI datasets $(date -u +%F)"
-            if git push origin HEAD:main; then break; fi
-            echo "Push rejected, retrying ($i)"; sleep 5
+            git diff --cached --quiet && break
+            git commit -m "data update $(date -u +%F)"
+            git push origin HEAD:main && break
+            sleep 5
           done

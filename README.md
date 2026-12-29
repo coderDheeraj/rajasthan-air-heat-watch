@@ -1,95 +1,56 @@
 # Rajasthan Air & Heat Watch
 
-An automated daily data pipeline that tracks **air quality and heat stress across all 33 districts of
-Rajasthan**, converts raw pollutant readings into **India's official CPCB National AQI**, and flags
-smog and heatwave days, with no API key, no paid cloud, and data-quality checks on every run.
+Daily data pipeline that tracks air quality and heat for all 33 districts of Rajasthan. It pulls hourly weather and PM2.5/PM10 data, converts it to India's CPCB AQI, and flags poor-air and heatwave days. Runs every morning at 7 AM IST on GitHub Actions.
 
-> **Key findings (Jan 2024 to Dec 2026, 865,656 district-hours):**
-> - **Sri Ganganagar is Rajasthan's winter smog capital:** average India AQI **237** in Nov to Jan, with **186 Poor-or-worse days**, ahead of Bharatpur (221) and Dholpur (214).
-> - **Bikaner logged the most heatwave days (14)**, followed by Kota (12) and Dholpur (11); the hottest reading was **48.3 °C in Jodhpur on 27 May 2024**.
-> - On **27 Dec 2026**, Sri Ganganagar hit India AQI **369 (Very Poor)** and Hanumangarh **345**.
+- Live map: https://rajasthan-air-heat-watch-qjbjgbxmoujodmzyu6tsbb.streamlit.app/
+- Power BI report on this data: https://github.com/coderDheeraj/rajasthan-air-heat-powerbi
 
-## Why this project
+## Some findings (Jan 2024 - Dec 2026)
 
-- Rajasthan swings from **45 °C+ heatwaves in May** to **"Very Poor" winter smog** in the north.
-- Public dashboards show one city at a time. This pipeline compares **all 33 districts, every hour, for years**.
+- Sri Ganganagar has the worst winter air. Average AQI in Nov-Jan is 237, with 187 days Poor or worse. Bharatpur and Dholpur come next.
+- Bikaner had the most heatwave days (14), then Kota (12) and Dholpur (11).
+- Hottest day in the data was 48.3 °C in Jodhpur on 27 May 2024.
+- On 27 Dec 2026 Sri Ganganagar reached AQI 369 (Very Poor) and Hanumangarh 345.
 
-## Architecture
+## How it works
 
 ```
-Open-Meteo APIs (weather + CAMS air quality, free, no key)
-        │   src/ingest.py   · GitHub Actions cron, 7:00 AM IST daily
-        │   src/backfill.py · one-time history load (2024 → today)
-        ▼
-BRONZE  data/bronze/*.ndjson.gz        raw long rows, append-only, never edited
-        │   sql/silver.sql  (DuckDB)
-        ▼
-SILVER  data/silver/hourly.parquet     1 row per district-hour, typed, de-duplicated
-        │   sql/gold.sql    (DuckDB)
-        ▼
-GOLD    data/gold/gold_daily       daily summary + India AQI + heat level
-        data/gold/gold_alerts      district-days with Poor+ air or a heatwave
-        data/gold/gold_monthly     monthly trend per district (Power BI)
-        │
-        ▼
-QUALITY src/quality.py  → fails the run on bad data, logs to data/run_log.csv
+Open-Meteo API (weather + CAMS air quality)
+   -> bronze   data/bronze/*.ndjson.gz     raw rows, append only
+   -> silver   data/silver/hourly.parquet  one row per district-hour, deduped
+   -> gold     gold_daily, gold_alerts, gold_monthly
+   -> quality  src/quality.py, results in data/run_log.csv
 ```
 
-## What's in gold
+`ingest.py` fetches the last 2 days + today for every district in one API call. `backfill.py` was used once to load history from 2024. The bronze -> silver -> gold steps are plain SQL in DuckDB (`sql/`). If the same hour shows up in two files, silver keeps the latest fetch.
 
-| Table | Grain | Key columns |
-|---|---|---|
-| `gold_daily` | district × day | temp max/min, feels-like, PM2.5/PM10 24-h, **india_aqi**, aqi_category, heat_level |
-| `gold_alerts` | district × day | alert_type: Air / Heat / Air + Heat |
-| `gold_monthly` | district × month | avg AQI, poor-air days, hottest temp, heatwave days |
+After each run the workflow also rebuilds the Power BI model and pushes it to the report repo (needs a `POWERBI_REPO_TOKEN` secret with write access to that repo).
 
-**India AQI** uses CPCB breakpoints (sub-index = linear interpolation per band; AQI = max of the PM2.5
-and PM10 sub-indices). **Heat level** is IMD-style, simplified to absolute max-temperature thresholds
-(≥40 Hot, ≥45 Heatwave, ≥47 Severe).
+## AQI and heat levels
 
-## Data-quality gate
+India AQI uses the CPCB breakpoints for PM2.5 and PM10 (24h average). Each pollutant gets a sub-index by linear interpolation inside its band, and the AQI is the higher of the two.
 
-No duplicate district-hours · temperature −10..55 °C · humidity 0..100 % · PM ≥ 0 ·
-PM2.5 ≤ PM10 · all 33 districts present for yesterday. Any failure fails the GitHub Action.
+Heat level is a simplified version of IMD's rules, based only on max temperature: 40+ Hot, 45+ Heatwave, 47+ Severe heatwave.
 
-## Run it
+## Quality checks
 
-```bash
-pip install -r requirements.txt
-python src/backfill.py 2024-01-01 2026-12-27   # one-time history (~a few minutes)
-python src/ingest.py                           # today's snapshot
-python src/build.py                            # bronze → silver → gold
-python src/quality.py                          # quality gate
-```
+Every run checks for duplicate district-hours, temperature between -10 and 55 °C, humidity 0-100 %, no negative PM values, PM2.5 <= PM10, and that all 33 districts are there for yesterday. If any check fails, the Action fails.
 
-Daily automation: push to GitHub, then Actions → *daily-air-heat-snapshot* → **Run workflow**.
-No secrets needed.
+The CAMS model sometimes gives PM2.5 higher than PM10, which can't happen in reality. Silver caps it at PM10 and sets a `pm25_capped` flag. So far this happened in 1 row out of 865,656.
 
-## Data source and honesty note
-
-Weather and air quality come from [Open-Meteo](https://open-meteo.com) (CAMS global air-quality model and
-ERA5/forecast weather models), licensed CC BY 4.0. Values are **modelled estimates at district
-headquarters**, not CPCB ground-station readings, so use them for trends and comparisons, not
-compliance.
-
-## Tech
-
-Python · DuckDB · SQL (window functions, QUALIFY, FILTER pivots) · Parquet · GitHub Actions ·
-medallion architecture · data-quality testing
-
-## Data-quality note
-
-The CAMS model occasionally reports PM2.5 above PM10, which is physically impossible (PM10 includes PM2.5).
-Silver caps PM2.5 at PM10 and keeps a `pm25_capped` flag so every fix is auditable; the quality gate then
-enforces PM2.5 <= PM10 strictly. Across the full history this touched **1 of 865,656 rows**.
-
-## Live map (Streamlit)
-
-`app.py` shows today's India AQI / heat level for every district on a map, with a date picker and a 90-day trend per district.
+## Run locally
 
 ```
 pip install -r requirements.txt
+python src/backfill.py 2024-01-01 2026-12-27
+python src/ingest.py
+python src/build.py
+python src/quality.py
 streamlit run app.py
 ```
 
-Deployed free on Streamlit Community Cloud:https://rajasthan-air-heat-watch-qjbjgbxmoujodmzyu6tsbb.streamlit.app/
+## Data
+
+Weather and air quality from [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Air quality values are CAMS model estimates at district HQs, not CPCB station readings, so they're good for trends and comparing districts, not for official use.
+
+Python, DuckDB, SQL, Parquet, Streamlit, GitHub Actions
