@@ -2,13 +2,13 @@ name: Daily Rajasthan Air Heat Pipeline
 
 on:
   schedule:
-    - cron: "30 1 * * *"  # Runs daily at 7 AM IST
+    - cron: "30 1 * * *"   # 01:30 UTC = 7:00 AM IST
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# Avoid two runs trying to update the repositories together
+# Only one run at a time, so two runs never push over each other
 concurrency:
   group: rajasthan-daily-pipeline
   cancel-in-progress: false
@@ -18,94 +18,80 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Get the main data project
       - name: Checkout data project
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # Setup Python
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
 
-      # Install required packages
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      # Collect latest weather and air quality data
       - name: Ingest data
         run: python src/ingest.py
 
-      # Build the data warehouse
       - name: Build data
         run: python src/build.py
 
-      # Check data quality
       - name: Quality checks
         run: python src/quality.py
 
-      # Get the Power BI project
+      # Generated files are never merged. We always sync to the latest remote
+      # commit, then stage our freshly built files on top, so the push is a
+      # fast-forward and can't conflict. Retries 3 times if the remote moves.
+      - name: Save pipeline data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch origin main
+            git reset --soft origin/main
+            git reset -q
+            git add data/bronze data/silver data/gold data/run_log.csv
+            if git diff --cached --quiet; then
+              echo "No new data to save"; break
+            fi
+            git commit -m "Daily data update $(date -u +%F)"
+            if git push origin HEAD:main; then break; fi
+            echo "Push rejected, retrying ($i)"; sleep 5
+          done
+
       - name: Checkout Power BI project
         uses: actions/checkout@v4
         with:
           repository: coderDheeraj/rajasthan-air-heat-powerbi
           token: ${{ secrets.POWERBI_REPO_TOKEN }}
           path: powerbi-project
+          fetch-depth: 0
 
-      # Copy latest Gold files to Power BI
-      - name: Copy data to Power BI
+      - name: Copy gold data to Power BI project
         run: |
           mkdir -p powerbi-project/data/raw
-
-          cp data/gold/gold_daily.csv powerbi-project/data/raw/
-          cp data/gold/gold_alerts.csv powerbi-project/data/raw/
+          cp data/gold/gold_daily.csv data/gold/gold_alerts.csv powerbi-project/data/raw/
           cp config/districts.csv powerbi-project/data/raw/
 
-      # Build the Power BI datasets
       - name: Build Power BI model
         run: python powerbi-project/src/build_model.py
 
-      # Save updated Power BI files to GitHub
       - name: Push Power BI data
         working-directory: powerbi-project
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          git add data/model/
-
-          if ! git diff --cached --quiet; then
-            git commit -m "Update Power BI datasets"
-            git pull --rebase origin main
-            git push origin HEAD:main
-          else
-            echo "No Power BI data changes"
-          fi
-
-     ```yaml
-      # Save updated data in the main repository
-      - name: Save pipeline data
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Get the latest GitHub version
-          git fetch origin main
-
-          # Keep the generated files but sync the Git index
-          git reset --mixed origin/main
-
-          # Add the latest generated datasets
-          git add data/bronze data/silver data/gold data/run_log.csv
-
-          # Commit and push only when data has changed
-          if ! git diff --cached --quiet; then
-            git commit -m "Daily data update"
-            git push origin main
-          else
-            echo "No new data to save"
-          fi
-```
+          for i in 1 2 3; do
+            git fetch origin main
+            git reset --soft origin/main
+            git reset -q
+            git add data/model
+            if git diff --cached --quiet; then
+              echo "No Power BI data changes"; break
+            fi
+            git commit -m "Update Power BI datasets $(date -u +%F)"
+            if git push origin HEAD:main; then break; fi
+            echo "Push rejected, retrying ($i)"; sleep 5
+          done
