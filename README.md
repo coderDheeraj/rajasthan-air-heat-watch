@@ -5,6 +5,8 @@ Daily data pipeline that tracks air quality and heat for all 33 districts of Raj
 - Live map: https://rajasthan-air-heat-watch-qjbjgbxmoujodmzyu6tsbb.streamlit.app/
 - Power BI report on this data: https://github.com/coderDheeraj/rajasthan-air-heat-powerbi
 
+![Rajasthan Air & Heat Watch map](docs/map-preview.png)
+
 ## Some findings (Jan 2024 - Dec 2026)
 
 - Sri Ganganagar has the worst winter air. Average AQI in Nov-Jan is 237, with 187 days Poor or worse. Bharatpur and Dholpur come next.
@@ -34,7 +36,7 @@ Heat level is a simplified version of IMD's rules, based only on max temperature
 
 ## Quality checks
 
-Every run checks for duplicate district-hours, temperature between -10 and 55 °C, humidity 0-100 %, no negative PM values, PM2.5 <= PM10, and that all 33 districts are there for yesterday. If any check fails, the Action fails.
+Every run checks for duplicate district-hours, temperature between -10 and 55 °C, humidity 0-100 %, no negative PM values, PM2.5 values that do not exceed PM10 after silver-level capping, and that all 33 districts are there for yesterday. If any check fails, the Action fails.
 
 The CAMS model sometimes gives PM2.5 higher than PM10, which can't happen in reality. Silver caps it at PM10 and sets a `pm25_capped` flag. So far this happened in 1 row out of 865,656.
 

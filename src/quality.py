@@ -12,7 +12,7 @@ checks = {
     "temperature in -10..55 C": "select count(*) from s where temp_c not between -10 and 55",
     "humidity in 0..100 %": "select count(*) from s where humidity_pct not between 0 and 100",
     "PM values non-negative": "select count(*) from s where pm2_5 < 0 or pm10 < 0",
-    "PM2.5 <= PM10": "select count(*) from s where pm2_5 > pm10",
+    "PM2.5 <= PM10 after capping": "select count(*) from s where pm2_5 > pm10",
 }
 
 
